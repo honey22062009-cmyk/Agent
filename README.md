@@ -7,7 +7,7 @@ A personal Android assistant for the Samsung Galaxy Tab A9+ and other Android de
 - App version: 0.2.0
 - Package: `com.honey22062009.voiceagent`
 - Minimum Android: 10 (API 29)
-- Compile / target SDK: 36
+- Compile SDK: 37.1; target SDK: 36
 - UI: pitch-black, minimal tablet-friendly chat interface
 - Assistant: hybrid, with local offline basics and an optional online chat endpoint
 
@@ -49,7 +49,7 @@ The APK is a debug-signed personal build. Because GitHub-hosted runners are temp
 
 ## Developer build
 
-Requirements: JDK 17, Android SDK Platform 36, Build Tools 36.0.0.
+Requirements: JDK 17, Android SDK Platform 37.1, Build Tools 37.0.0.
 
 ```bash
 ./gradlew :app:assembleDebug
