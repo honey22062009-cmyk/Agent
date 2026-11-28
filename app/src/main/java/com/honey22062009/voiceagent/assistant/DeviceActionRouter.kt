@@ -88,7 +88,7 @@ class DeviceActionRouter(private val context: Context) {
         val apps = findLaunchableApps(name)
         if (apps.isEmpty()) {
             return DeviceActionResult.Completed(
-                "I couldn't find an installed app called "$name". Check its name or install it from the app store first."
+                "I couldn't find an installed app called " + name + ". Check its name or install it from the app store first."
             )
         }
         if (apps.size > 1) {
@@ -178,7 +178,7 @@ class DeviceActionRouter(private val context: Context) {
     private fun proposeUninstall(requestedName: String): DeviceActionResult {
         val matches = findLaunchableApps(requestedName)
         if (matches.isEmpty()) {
-            return DeviceActionResult.Completed("I couldn't find an installed app called "$requestedName" to remove.")
+            return DeviceActionResult.Completed("I couldn't find an installed app called " + requestedName + " to remove.")
         }
         if (matches.size > 1) {
             return DeviceActionResult.Completed(
@@ -211,7 +211,7 @@ class DeviceActionRouter(private val context: Context) {
                 context.startActivity(webIntent)
             }
             DeviceActionResult.Completed(
-                "I opened the Play Store search for "$appName". Review the app and confirm installation in Google Play."
+                "I opened the Play Store search for " + appName + ". Review the app and confirm installation in Google Play."
             )
         } catch (error: Exception) {
             DeviceActionResult.Completed("I couldn't open the app store: ${error.message ?: "unknown error"}.")
