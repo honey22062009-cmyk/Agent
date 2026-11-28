@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "com.honey22062009.voiceagent"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.honey22062009.voiceagent"
