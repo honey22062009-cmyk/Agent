@@ -123,6 +123,7 @@ fun VoiceAgentApp() {
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var shouldStartListeningAfterPermission by remember { mutableStateOf(false) }
     var pendingUninstall by remember { mutableStateOf<UninstallRequest?>(null) }
     val deviceActionRouter = remember(context) { DeviceActionRouter(context) }
     var voiceStatus by remember { mutableStateOf("Voice input is off") }
@@ -152,14 +153,17 @@ fun VoiceAgentApp() {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         microphoneGranted = granted
-        if (granted) {
+        if (granted && shouldStartListeningAfterPermission) {
             voiceController.start(
                 onResult = { recognized -> mainHandler.post { input = ""; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking, deviceActionRouter, { request -> pendingUninstall = request }) { thinking -> isThinking = thinking } } },
                 onStatus = { status -> mainHandler.post { voiceStatus = status } }
             )
+        } else if (granted) {
+            voiceStatus = "Microphone permission granted. Tap the mic when you want to speak."
         } else {
             voiceStatus = "Microphone permission was not granted"
         }
+        shouldStartListeningAfterPermission = false
     }
 
     LaunchedEffect(chatMessages.size) {
@@ -315,6 +319,7 @@ fun VoiceAgentApp() {
                             onStatus = { status -> mainHandler.post { voiceStatus = status } }
                         )
                     } else {
+                        shouldStartListeningAfterPermission = true
                         microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 },
@@ -348,7 +353,10 @@ fun VoiceAgentApp() {
     if (showAccessCenter) {
         AccessCenterDialog(
             microphoneGranted = microphoneGranted,
-            onGrantMicrophone = { microphonePermission.launch(Manifest.permission.RECORD_AUDIO) },
+            onGrantMicrophone = {
+                shouldStartListeningAfterPermission = false
+                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            },
             onDismiss = { showAccessCenter = false }
         )
     }
