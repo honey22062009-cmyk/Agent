@@ -7,7 +7,6 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -89,7 +89,18 @@ private data class ChatMessage(
 
 @Composable
 fun VoiceAgentTheme(content: @Composable () -> Unit) {
-    MaterialTheme(content = content)
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Accent,
+            onPrimary = PitchBlack,
+            background = PitchBlack,
+            onBackground = White,
+            surface = SurfaceBlack,
+            onSurface = White,
+            secondary = Muted
+        ),
+        content = content
+    )
 }
 
 @Composable
@@ -645,7 +656,7 @@ private fun AiSettingsDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Online AI connection", color = White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                Text("Optional. Offline features work without this.", color = Muted, fontSize = 12.sp)
+                Text("Optional OpenAI-compatible Chat Completions endpoint. Offline features work without this.", color = Muted, fontSize = 12.sp)
             }
         },
         text = {
