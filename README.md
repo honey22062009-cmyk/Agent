@@ -1,57 +1,62 @@
 # VoiceAgent
 
-Private, sideload-only Android assistant for a Samsung Galaxy Tab A9+ on Android 16 / One UI 8.
+A personal Android assistant for the Samsung Galaxy Tab A9+ and other Android devices.
 
-## Phase 1
+## Current build
+
+- App version: 0.2.0
 - Package: `com.honey22062009.voiceagent`
-- minSdk 29 / compileSdk 36 / targetSdk 36
-- Kotlin + Jetpack Compose
-- Room v2 action-audit foundation
-- Android Keystore AES-GCM helper
-- No runtime permissions requested
-- No voice listener, accessibility service, SMS/call automation, app blocking, file deletion, app installation, or Device Owner enrollment
+- Minimum Android: 10 (API 29)
+- Compile / target SDK: 36
+- UI: pitch-black, minimal tablet-friendly chat interface
+- Assistant: hybrid, with local offline basics and an optional online chat endpoint
 
-## Toolchain
-- Android Gradle Plugin 9.4.1
-- Gradle 9.6.0 wrapper
-- JDK 17
-- Android Studio 2026.2.1 (Rabbit 1) or newer supporting AGP 9.4
-- Kotlin Compose plugin 2.2.10
-- Compose BOM 2026.11.01
-- Room 2.8.5 / KSP 2.2.10-2.0.2
+## Features in this build
 
-Install Android SDK Platform 36 and Build-Tools 36.0.0 in SDK Manager.
+- Chat-style assistant interface with Hybrid and Offline modes.
+- Offline replies for greetings, time, date, basic arithmetic, and help.
+- Tap-to-talk using the Android speech recognition service. On-device recognition is selected when the device provides it; Android's default recognizer is used otherwise.
+- Optional text-to-speech replies.
+- Optional OpenAI-compatible Chat Completions endpoint configuration.
+- API key stored encrypted using Android Keystore.
+- HTTPS required for online AI requests.
+- Conversation messages are kept in memory only and are not persisted to the app database.
+- Microphone permission is requested only when the microphone button is tapped.
+- No background microphone service, device-owner provisioning, or automatic high-impact device actions.
 
-## Build
-Open this repository root in Android Studio and sync Gradle.
+## Configure online AI
 
-Windows:
-```bat
-gradlew.bat :app:assembleDebug
-```
+1. Open the app and tap the settings icon.
+2. Enter an HTTPS base URL for an OpenAI-compatible `/chat/completions` API.
+3. Enter the model name and your provider's API key.
+4. Save, then select Hybrid mode.
 
-macOS/Linux:
-```sh
+Online provider usage may incur charges under that provider's terms. The app sends chat messages to the configured endpoint when Hybrid mode is selected and a key is saved. Select Offline mode to prevent online AI requests.
+
+## Offline behaviour
+
+Offline mode supports basic greetings, current date/time, simple arithmetic, and feature help. Open-ended conversational answers require a working online endpoint. Speech recognition may depend on the installed Android recognizer; on-device recognition is used when available, while some devices may require a network connection for speech-to-text.
+
+## Build an APK from GitHub Actions
+
+1. Open the repository's **Actions** tab.
+2. Select **Android APK Build**.
+3. Tap **Run workflow** and confirm.
+4. When the workflow succeeds, open the run and download the `VoiceAgent-debug-apk` artifact.
+5. Extract the ZIP and install `app-debug.apk` on your Android device.
+
+The APK is a debug-signed personal build. Because GitHub-hosted runners are temporary, each run may use a different debug signing key; a later debug build may require uninstalling the previous build first. Do not store sensitive production signing keys in the public repository.
+
+## Developer build
+
+Requirements: JDK 17, Android SDK Platform 36, Build Tools 36.0.0.
+
+```bash
 ./gradlew :app:assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+Output: `app/build/outputs/apk/debug/app-debug.apk`
 
-This project has not yet been built on your computer or tested on the tablet. Gradle sync/build and on-device install are the Phase 1 verification gate.
+## Verification status
 
-## Safety and storage
-- High-impact actions require an explicit on-screen confirmation. Voice recognition alone is not authorization.
-- Blocklist enforcement/removal requires separate user approval.
-- The Keystore helper encrypts bytes but does not persist them; callers must persist IV + ciphertext.
-- The Room database is lazy and starts at schema version 1. Future changes require explicit migrations; destructive migration fallback is not enabled.
-- Do not store secrets, message bodies, or phone numbers in the action audit table.
-- Do not factory-reset the tablet for Phase 1.
-
-## Phase 1 checklist
-- [ ] Gradle sync succeeds.
-- [ ] `:app:assembleDebug` succeeds.
-- [ ] APK installs and opens on the Tab A9+.
-- [ ] Home screen shows listening is off.
-- [ ] App permissions screen shows no runtime permissions requested.
-
-Do not start Phase 2 until these checks pass.
+The project is built in GitHub Actions. A successful workflow run is required before treating any APK as installable. Device-specific microphone, speech recognition, and Android 16 behaviour still require on-device testing.
