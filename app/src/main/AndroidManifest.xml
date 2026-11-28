@@ -16,9 +16,11 @@
         android:name=".VoiceAgentApplication"
         android:allowBackup="false"
         android:label="VoiceAgent"
+        android:icon="@drawable/ic_voiceagent"
+        android:roundIcon="@drawable/ic_voiceagent"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.VoiceAgent">
 
         <activity
             android:name=".MainActivity"
