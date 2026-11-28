@@ -116,6 +116,13 @@ fun VoiceAgentApp() {
     var mode by remember { mutableStateOf(AssistantMode.HYBRID) }
     var isThinking by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAccessCenter by remember { mutableStateOf(false) }
+    var microphoneGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
     var pendingUninstall by remember { mutableStateOf<UninstallRequest?>(null) }
     val deviceActionRouter = remember(context) { DeviceActionRouter(context) }
     var voiceStatus by remember { mutableStateOf("Voice input is off") }
@@ -144,6 +151,7 @@ fun VoiceAgentApp() {
     val microphonePermission = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        microphoneGranted = granted
         if (granted) {
             voiceController.start(
                 onResult = { recognized -> mainHandler.post { input = ""; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking, deviceActionRouter, { request -> pendingUninstall = request }) { thinking -> isThinking = thinking } } },
@@ -236,7 +244,8 @@ fun VoiceAgentApp() {
         ) {
             TopBar(
                 onlineConfigured = aiSettings.apiKey.isNotBlank(),
-                onSettings = { showSettings = true }
+                onSettings = { showSettings = true },
+                onAccess = { showAccessCenter = true }
             )
 
             ModeBar(
@@ -336,6 +345,14 @@ fun VoiceAgentApp() {
         )
     }
 
+    if (showAccessCenter) {
+        AccessCenterDialog(
+            microphoneGranted = microphoneGranted,
+            onGrantMicrophone = { microphonePermission.launch(Manifest.permission.RECORD_AUDIO) },
+            onDismiss = { showAccessCenter = false }
+        )
+    }
+
     pendingUninstall?.let { request ->
         AlertDialog(
             onDismissRequest = { pendingUninstall = null },
@@ -369,6 +386,92 @@ fun VoiceAgentApp() {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AccessCenterDialog(
+    microphoneGranted: Boolean,
+    onGrantMicrophone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceBlack,
+        titleContentColor = White,
+        textContentColor = Muted,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Device access", color = White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("You control when each capability is granted.", color = Muted, fontSize = 12.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(13.dp)
+            ) {
+                AccessRow(
+                    "Microphone",
+                    if (microphoneGranted) "Granted. Voice input starts only after you tap the mic." else "Not granted. Voice input asks Android only when you choose to enable it.",
+                    if (microphoneGranted) "GRANTED" else "NOT GRANTED"
+                )
+                if (!microphoneGranted) {
+                    Button(
+                        onClick = onGrantMicrophone,
+                        colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = PitchBlack)
+                    ) {
+                        Text("Grant microphone permission")
+                    }
+                }
+                AccessRow(
+                    "Open installed apps",
+                    "Uses Android's launcher-app visibility declaration. No broad access to every installed package is requested.",
+                    "NO RUNTIME PERMISSION"
+                )
+                AccessRow(
+                    "Brightness",
+                    "Android asks for the special Modify system settings access only when you issue a brightness command.",
+                    "ASKED WHEN NEEDED"
+                )
+                AccessRow(
+                    "Install and uninstall",
+                    "Install opens Google Play for your approval. Uninstall requires your in-app confirmation and a second Android system confirmation.",
+                    "CONFIRMATION REQUIRED"
+                )
+                AccessRow(
+                    "Wi-Fi and Bluetooth",
+                    "VoiceAgent opens Android's settings panels. Android keeps the final connection toggle under your control.",
+                    "SYSTEM CONTROLLED"
+                )
+                Text(
+                    "Background listening and unrestricted control are not enabled. No hidden microphone service is running.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", color = Accent)
+            }
+        }
+    )
+}
+
+@Composable
+private fun AccessRow(title: String, description: String, status: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, color = White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(status, color = Accent, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+        }
+        Text(description, color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
     }
 }
 
@@ -436,7 +539,11 @@ private fun sendMessageFromVoice(
 }
 
 @Composable
-private fun TopBar(onlineConfigured: Boolean, onSettings: () -> Unit) {
+private fun TopBar(
+    onlineConfigured: Boolean,
+    onSettings: () -> Unit,
+    onAccess: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -467,6 +574,21 @@ private fun TopBar(onlineConfigured: Boolean, onSettings: () -> Unit) {
                     letterSpacing = 0.8.sp
                 )
                 Text("Android assistant", color = Muted, fontSize = 10.sp)
+            }
+            Surface(
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onAccess),
+                color = RaisedBlack,
+                shape = RoundedCornerShape(50),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)
+            ) {
+                Text(
+                    "ACCESS",
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                    color = White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp
+                )
             }
             Surface(
                 modifier = Modifier.clip(CircleShape).clickable(onClick = onSettings),
