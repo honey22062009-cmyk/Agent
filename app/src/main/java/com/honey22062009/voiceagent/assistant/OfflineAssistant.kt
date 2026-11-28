@@ -29,7 +29,7 @@ object OfflineAssistant {
             normalized == "help" ||
             normalized.contains("your features")
         ) {
-            return "Offline, I can answer simple greetings, tell the time and date, solve basic arithmetic, and explain how this app works. For broader questions, configure an online AI connection in Settings."
+            return "I can open installed apps by name, open Wi-Fi/Bluetooth/display/volume settings, set media volume, adjust screen brightness after you grant Android's special permission, search Google Play for apps, and prepare an uninstall request that needs your confirmation twice. Offline I can also answer greetings, time/date, and basic arithmetic. Open Settings to connect Hybrid AI for broader conversations."
         }
 
         val arithmetic = Regex("^(-?\\d+(?:\\.\\d+)?)\\s*([+*/-])\\s*(-?\\d+(?:\\.\\d+)?)$")
