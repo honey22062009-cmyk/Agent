@@ -7,7 +7,6 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -131,7 +130,7 @@ fun VoiceAgentApp() {
     ) { granted ->
         if (granted) {
             voiceController.start(
-                onResult = { recognized -> mainHandler.post { input = recognized; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking) { thinking -> isThinking = thinking } } },
+                onResult = { recognized -> mainHandler.post { input = ""; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking) { thinking -> isThinking = thinking } } },
                 onStatus = { status -> mainHandler.post { voiceStatus = status } }
             )
         } else {
@@ -179,7 +178,7 @@ fun VoiceAgentApp() {
                 chatMessages.add(ChatMessage(role = "assistant", content = answer))
                 isThinking = false
                 if (shouldSpeak && ttsReady) {
-                    textToSpeech.language = Locale.getDefault()
+                    textToSpeech.setLanguage(Locale.getDefault())
                     textToSpeech.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "voiceagent-${System.nanoTime()}")
                 }
             }
@@ -215,6 +214,7 @@ fun VoiceAgentApp() {
 
             if (chatMessages.isEmpty()) {
                 WelcomePanel(
+                    modifier = Modifier.weight(1f),
                     mode = mode,
                     onSuggestion = { submitMessage(it) }
                 )
@@ -247,7 +247,7 @@ fun VoiceAgentApp() {
                 }
             }
 
-            AnimatedVisibility(visible = voiceStatus != "Voice input is off") {
+            if (voiceStatus != "Voice input is off") {
                 Text(
                     voiceStatus,
                     modifier = Modifier.fillMaxWidth(),
@@ -441,10 +441,9 @@ private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WelcomePanel(mode: AssistantMode, onSuggestion: (String) -> Unit) {
+private fun WelcomePanel(modifier: Modifier = Modifier, mode: AssistantMode, onSuggestion: (String) -> Unit) {
     Column(
-        modifier = Modifier
-            .weight(1f)
+        modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 18.dp),
