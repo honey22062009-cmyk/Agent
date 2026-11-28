@@ -61,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.honey22062009.voiceagent.assistant.DeviceActionResult
+import com.honey22062009.voiceagent.assistant.DeviceActionRouter
+import com.honey22062009.voiceagent.assistant.UninstallRequest
 import com.honey22062009.voiceagent.assistant.OfflineAssistant
 import com.honey22062009.voiceagent.data.AiConnectionSettings
 import com.honey22062009.voiceagent.data.AiSettingsStore
@@ -113,6 +116,8 @@ fun VoiceAgentApp() {
     var mode by remember { mutableStateOf(AssistantMode.HYBRID) }
     var isThinking by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var pendingUninstall by remember { mutableStateOf<UninstallRequest?>(null) }
+    val deviceActionRouter = remember(context) { DeviceActionRouter(context) }
     var voiceStatus by remember { mutableStateOf("Voice input is off") }
     var speakReplies by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
@@ -141,7 +146,7 @@ fun VoiceAgentApp() {
     ) { granted ->
         if (granted) {
             voiceController.start(
-                onResult = { recognized -> mainHandler.post { input = ""; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking) { thinking -> isThinking = thinking } } },
+                onResult = { recognized -> mainHandler.post { input = ""; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking, deviceActionRouter, { request -> pendingUninstall = request }) { thinking -> isThinking = thinking } } },
                 onStatus = { status -> mainHandler.post { voiceStatus = status } }
             )
         } else {
@@ -163,6 +168,25 @@ fun VoiceAgentApp() {
         voiceStatus = "Voice input is off"
         chatMessages.add(ChatMessage(role = "user", content = message))
 
+        when (val action = deviceActionRouter.handle(message)) {
+            DeviceActionResult.NotHandled -> Unit
+            is DeviceActionResult.Completed -> {
+                chatMessages.add(ChatMessage(role = "assistant", content = action.message))
+                isThinking = false
+                if (speakReplies && ttsReady) {
+                    textToSpeech.setLanguage(Locale.getDefault())
+                    textToSpeech.speak(action.message, TextToSpeech.QUEUE_FLUSH, null, "voiceagent-${System.nanoTime()}")
+                }
+                return
+            }
+            is DeviceActionResult.RequiresConfirmation -> {
+                pendingUninstall = action.uninstall
+                chatMessages.add(ChatMessage(role = "assistant", content = "I found ${action.uninstall.appLabel}. Review the uninstall request in the confirmation window."))
+                isThinking = false
+                return
+            }
+        }
+
         val transcript = chatMessages.map {
             ChatTurn(role = it.role, content = it.content)
         }.takeLast(12)
@@ -174,7 +198,7 @@ fun VoiceAgentApp() {
                 AssistantMode.OFFLINE -> OfflineAssistant.reply(message)
                 AssistantMode.HYBRID -> {
                     if (connection.apiKey.isBlank()) {
-                        OfflineAssistant.reply(message)
+                        "Hybrid is not connected yet. Open Settings and add your HTTPS AI endpoint, model, and API key. Basic device commands such as open app, open Wi-Fi settings, set volume, install search, and approved uninstall work locally."
                     } else {
                         try {
                             CompatibleChatClient().reply(connection, transcript)
@@ -311,6 +335,41 @@ fun VoiceAgentApp() {
             }
         )
     }
+
+    pendingUninstall?.let { request ->
+        AlertDialog(
+            onDismissRequest = { pendingUninstall = null },
+            containerColor = SurfaceBlack,
+            title = {
+                Text("Uninstall ${request.appLabel}?", color = White, fontSize = 18.sp)
+            },
+            text = {
+                Text(
+                    "VoiceAgent will open Android's system uninstall screen. Nothing is removed until you confirm again there.",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val result = deviceActionRouter.confirmUninstall(request)
+                        chatMessages.add(ChatMessage(role = "assistant", content = result))
+                        pendingUninstall = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = PitchBlack)
+                ) {
+                    Text("Continue to Android")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUninstall = null }) {
+                    Text("Cancel", color = Muted)
+                }
+            }
+        )
+    }
 }
 
 private fun sendMessageFromVoice(
@@ -324,18 +383,41 @@ private fun sendMessageFromVoice(
     textToSpeech: TextToSpeech,
     ttsReady: Boolean,
     isThinking: Boolean,
+    deviceActionRouter: DeviceActionRouter,
+    onUninstallRequest: (UninstallRequest) -> Unit,
     setThinking: (Boolean) -> Unit
 ) {
     if (recognized.isBlank() || isThinking) return
     setThinking(true)
     messages.add(ChatMessage(role = "user", content = recognized))
+
+    when (val action = deviceActionRouter.handle(recognized)) {
+        DeviceActionResult.NotHandled -> Unit
+        is DeviceActionResult.Completed -> {
+            messages.add(ChatMessage(role = "assistant", content = action.message))
+            setThinking(false)
+            if (shouldSpeak && ttsReady) {
+                textToSpeech.setLanguage(Locale.getDefault())
+                textToSpeech.speak(action.message, TextToSpeech.QUEUE_FLUSH, null, "voiceagent-${System.nanoTime()}")
+            }
+            return
+        }
+        is DeviceActionResult.RequiresConfirmation -> {
+            onUninstallRequest(action.uninstall)
+            messages.add(ChatMessage(role = "assistant", content = "I found ${action.uninstall.appLabel}. Review the uninstall request in the confirmation window."))
+            setThinking(false)
+            return
+        }
+    }
+
     val transcript = messages.map { ChatTurn(it.role, it.content) }.takeLast(12)
     worker.execute {
         val answer = when (mode) {
             AssistantMode.OFFLINE -> OfflineAssistant.reply(recognized)
             AssistantMode.HYBRID -> {
-                if (settings.apiKey.isBlank()) OfflineAssistant.reply(recognized)
-                else try {
+                if (settings.apiKey.isBlank()) {
+                    "Hybrid is not connected yet. Open Settings and add your HTTPS AI endpoint, model, and API key. Basic device commands still work locally."
+                } else try {
                     CompatibleChatClient().reply(settings, transcript)
                 } catch (error: Exception) {
                     "Online AI is unavailable, so I used the offline assistant.\n\n${OfflineAssistant.reply(recognized)}\n\nConnection: ${error.message ?: "request failed"}"
