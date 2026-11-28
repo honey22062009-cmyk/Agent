@@ -1,213 +1,388 @@
 package com.honey22062009.voiceagent.ui
 
-import androidx.compose.foundation.Canvas
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.honey22062009.voiceagent.assistant.OfflineAssistant
+import com.honey22062009.voiceagent.data.AiConnectionSettings
+import com.honey22062009.voiceagent.data.AiSettingsStore
+import com.honey22062009.voiceagent.network.ChatTurn
+import com.honey22062009.voiceagent.network.CompatibleChatClient
+import com.honey22062009.voiceagent.voice.VoiceInputController
+import java.util.Locale
+import java.util.concurrent.Executors
 
-private val Ink = Color(0xFF080D18)
-private val Panel = Color(0xFF111B2B)
-private val PanelRaised = Color(0xFF17243A)
-private val Muted = Color(0xFF9AAAC2)
-private val Violet = Color(0xFF9B8CFF)
-private val Cyan = Color(0xFF63E4D1)
+private val PitchBlack = Color(0xFF050505)
+private val SurfaceBlack = Color(0xFF101010)
+private val RaisedBlack = Color(0xFF171717)
+private val BorderGrey = Color(0xFF292929)
+private val White = Color(0xFFF5F5F5)
+private val Muted = Color(0xFF969696)
+private val Accent = Color(0xFFD8F36A)
+private val ErrorRed = Color(0xFFFF8C8C)
 
-private val VoiceAgentColors = darkColorScheme(
-    primary = Violet,
-    onPrimary = Color(0xFF100D25),
-    secondary = Cyan,
-    background = Ink,
-    onBackground = Color(0xFFF4F5FF),
-    surface = Panel,
-    onSurface = Color(0xFFF4F5FF),
-    surfaceVariant = PanelRaised,
-    onSurfaceVariant = Muted,
-    outline = Color(0xFF34435C)
+private enum class AssistantMode { HYBRID, OFFLINE }
+
+private data class ChatMessage(
+    val id: Long = System.nanoTime(),
+    val role: String,
+    val content: String
 )
 
 @Composable
 fun VoiceAgentTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = VoiceAgentColors, content = content)
+    MaterialTheme(content = content)
 }
 
 @Composable
 fun VoiceAgentApp() {
-    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Box(
+    val context = LocalContext.current
+    val settingsStore = remember { AiSettingsStore(context) }
+    var aiSettings by remember { mutableStateOf(settingsStore.load()) }
+    val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    var input by remember { mutableStateOf("") }
+    var mode by remember { mutableStateOf(AssistantMode.HYBRID) }
+    var isThinking by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf("Voice input is off") }
+    var speakReplies by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val worker = remember { Executors.newSingleThreadExecutor() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val voiceController = remember(context) { VoiceInputController(context) }
+    val listState = rememberLazyListState()
+
+    val textToSpeech = remember(context) {
+        TextToSpeech(context) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+        }
+    }
+
+    DisposableEffect(voiceController) {
+        onDispose {
+            voiceController.destroy()
+            worker.shutdownNow()
+            textToSpeech.stop()
+            textToSpeech.shutdown()
+        }
+    }
+
+    val microphonePermission = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceController.start(
+                onResult = { recognized -> mainHandler.post { input = recognized; sendMessageFromVoice(recognized, chatMessages, worker, mainHandler, aiSettings, mode, speakReplies, textToSpeech, ttsReady, isThinking) { thinking -> isThinking = thinking } } },
+                onStatus = { status -> mainHandler.post { voiceStatus = status } }
+            )
+        } else {
+            voiceStatus = "Microphone permission was not granted"
+        }
+    }
+
+    LaunchedEffect(chatMessages.size) {
+        if (chatMessages.isNotEmpty()) {
+            listState.animateScrollToItem(chatMessages.lastIndex)
+        }
+    }
+
+    fun submitMessage(raw: String) {
+        val message = raw.trim()
+        if (message.isEmpty() || isThinking) return
+        input = ""
+        isThinking = true
+        voiceStatus = "Voice input is off"
+        chatMessages.add(ChatMessage(role = "user", content = message))
+
+        val transcript = chatMessages.map {
+            ChatTurn(role = it.role, content = it.content)
+        }.takeLast(12)
+        val selectedMode = mode
+        val connection = aiSettings
+        val shouldSpeak = speakReplies
+        worker.execute {
+            val answer = when (selectedMode) {
+                AssistantMode.OFFLINE -> OfflineAssistant.reply(message)
+                AssistantMode.HYBRID -> {
+                    if (connection.apiKey.isBlank()) {
+                        OfflineAssistant.reply(message)
+                    } else {
+                        try {
+                            CompatibleChatClient().reply(connection, transcript)
+                        } catch (error: Exception) {
+                            val local = OfflineAssistant.reply(message)
+                            "Online AI is unavailable, so I used the offline assistant.\n\n$local\n\nConnection: ${error.message ?: "request failed"}"
+                        }
+                    }
+                }
+            }
+            mainHandler.post {
+                chatMessages.add(ChatMessage(role = "assistant", content = answer))
+                isThinking = false
+                if (shouldSpeak && ttsReady) {
+                    textToSpeech.language = Locale.getDefault()
+                    textToSpeech.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "voiceagent-${System.nanoTime()}")
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PitchBlack)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF101A2C), Ink, Color(0xFF090E19))
-                    )
-                ),
-            contentAlignment = Alignment.TopCenter
+                .widthIn(max = 900.dp)
+                .padding(horizontal = 22.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 1040.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                Header()
+            TopBar(
+                onlineConfigured = aiSettings.apiKey.isNotBlank(),
+                onSettings = { showSettings = true }
+            )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            ModeBar(
+                mode = mode,
+                onlineConfigured = aiSettings.apiKey.isNotBlank(),
+                onModeChange = { mode = it },
+                speakReplies = speakReplies,
+                onSpeakToggle = { speakReplies = it }
+            )
+
+            if (chatMessages.isEmpty()) {
+                WelcomePanel(
+                    mode = mode,
+                    onSuggestion = { submitMessage(it) }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(PitchBlack),
+                    state = listState,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1.2f),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            "YOUR PERSONAL AI",
-                            color = Cyan,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.2.sp
-                        )
-                        Text(
-                            "A smarter way\nto run your day.",
-                            color = Color(0xFFF4F5FF),
-                            fontSize = 34.sp,
-                            lineHeight = 39.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Private by design. Built around your device.",
-                            color = Muted,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Surface(
-                            color = Color(0xFF25213F),
-                            shape = RoundedCornerShape(50)
-                        ) {
+                    items(chatMessages, key = { it.id }) { message ->
+                        MessageBubble(message)
+                    }
+                    if (isThinking) {
+                        item {
                             Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(
-                                    Modifier.size(7.dp).background(Color(0xFFFFC66D), CircleShape)
-                                )
-                                Text(
-                                    "VOICE ENGINE IN DEVELOPMENT",
-                                    color = Color(0xFFE5DFFF),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp
-                                )
+                                Box(Modifier.size(7.dp).background(Accent, CircleShape))
+                                Text("Thinking", color = Muted, fontSize = 13.sp)
                             }
                         }
                     }
-                    VoiceCore(
-                        modifier = Modifier
-                            .weight(0.8f)
-                            .height(205.dp)
-                    )
                 }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeading("AT A GLANCE", "Your assistant's current state")
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MetricCard(
-                            Modifier.weight(1f),
-                            symbol = "◉",
-                            title = "VOICE",
-                            value = "Offline",
-                            detail = "Not connected",
-                            accent = Violet
-                        )
-                        MetricCard(
-                            Modifier.weight(1f),
-                            symbol = "⌁",
-                            title = "PRIVACY",
-                            value = "On device",
-                            detail = "No active recording",
-                            accent = Cyan
-                        )
-                        MetricCard(
-                            Modifier.weight(1f),
-                            symbol = "✓",
-                            title = "ACTIONS",
-                            value = "Protected",
-                            detail = "Tap confirmation",
-                            accent = Color(0xFFFFC66D)
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeading("FOUNDATION", "Core components")
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = Panel)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            ComponentRow("01", "Secure storage", "Android Keystore foundation", "READY", Cyan)
-                            DividerLine()
-                            ComponentRow("02", "Local database", "Room storage layer", "READY", Cyan)
-                            DividerLine()
-                            ComponentRow("03", "Speech recognition", "Planned for a later phase", "PENDING", Color(0xFFFFC66D))
-                            DividerLine()
-                            ComponentRow("04", "Assistant actions", "Protected by on-screen approval", "PENDING", Color(0xFFFFC66D))
-                        }
-                    }
-                }
-
-                Row(
+            AnimatedVisibility(visible = voiceStatus != "Voice input is off") {
+                Text(
+                    voiceStatus,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "VOICEAGENT  •  FOUNDATION BUILD",
-                        color = Color(0xFF65758E),
-                        fontSize = 10.sp,
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Listening is off",
-                        color = Muted,
-                        fontSize = 11.sp
-                    )
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+            }
+
+            Composer(
+                value = input,
+                onValueChange = { input = it },
+                onSend = { submitMessage(input) },
+                onMic = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        voiceController.start(
+                            onResult = { recognized -> mainHandler.post { submitMessage(recognized) } },
+                            onStatus = { status -> mainHandler.post { voiceStatus = status } }
+                        )
+                    } else {
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                enabled = !isThinking
+            )
+
+            Text(
+                "ON-DEVICE FIRST  •  MICROPHONE ONLY WHEN TAPPED  •  CHAT IS NOT SAVED",
+                modifier = Modifier.fillMaxWidth(),
+                color = Color(0xFF626262),
+                fontSize = 9.sp,
+                letterSpacing = 0.7.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (showSettings) {
+        AiSettingsDialog(
+            current = aiSettings,
+            onDismiss = { showSettings = false },
+            onSave = { updated ->
+                settingsStore.save(updated)
+                aiSettings = updated
+                showSettings = false
+            }
+        )
+    }
+}
+
+private fun sendMessageFromVoice(
+    recognized: String,
+    messages: MutableList<ChatMessage>,
+    worker: java.util.concurrent.ExecutorService,
+    mainHandler: Handler,
+    settings: AiConnectionSettings,
+    mode: AssistantMode,
+    shouldSpeak: Boolean,
+    textToSpeech: TextToSpeech,
+    ttsReady: Boolean,
+    isThinking: Boolean,
+    setThinking: (Boolean) -> Unit
+) {
+    if (recognized.isBlank() || isThinking) return
+    setThinking(true)
+    messages.add(ChatMessage(role = "user", content = recognized))
+    val transcript = messages.map { ChatTurn(it.role, it.content) }.takeLast(12)
+    worker.execute {
+        val answer = when (mode) {
+            AssistantMode.OFFLINE -> OfflineAssistant.reply(recognized)
+            AssistantMode.HYBRID -> {
+                if (settings.apiKey.isBlank()) OfflineAssistant.reply(recognized)
+                else try {
+                    CompatibleChatClient().reply(settings, transcript)
+                } catch (error: Exception) {
+                    "Online AI is unavailable, so I used the offline assistant.\n\n${OfflineAssistant.reply(recognized)}\n\nConnection: ${error.message ?: "request failed"}"
+                }
+            }
+        }
+        mainHandler.post {
+            messages.add(ChatMessage(role = "assistant", content = answer))
+            setThinking(false)
+            if (shouldSpeak && ttsReady) {
+                textToSpeech.language = Locale.getDefault()
+                textToSpeech.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "voiceagent-${System.nanoTime()}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(onlineConfigured: Boolean, onSettings: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(White),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("V", color = PitchBlack, fontSize = 23.sp, fontWeight = FontWeight.Black)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("VoiceAgent", color = White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("PERSONAL AI", color = Muted, fontSize = 9.sp, letterSpacing = 2.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    if (onlineConfigured) "ONLINE CONFIGURED" else "OFFLINE READY",
+                    color = if (onlineConfigured) Accent else Muted,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                Text("Android assistant", color = Muted, fontSize = 10.sp)
+            }
+            Surface(
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onSettings),
+                color = SurfaceBlack,
+                shape = CircleShape,
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)
+            ) {
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Text("⚙", color = White, fontSize = 19.sp)
                 }
             }
         }
@@ -215,163 +390,363 @@ fun VoiceAgentApp() {
 }
 
 @Composable
-private fun Header() {
+private fun ModeBar(
+    mode: AssistantMode,
+    onlineConfigured: Boolean,
+    onModeChange: (AssistantMode) -> Unit,
+    speakReplies: Boolean,
+    onSpeakToggle: (Boolean) -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .background(
-                        Brush.linearGradient(listOf(Violet, Color(0xFF5CCFCB))),
-                        RoundedCornerShape(14.dp)
-                    ),
-                contentAlignment = Alignment.Center
+        Surface(color = SurfaceBlack, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)) {
+            Row(
+                modifier = Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text("V", color = Color(0xFF101326), fontSize = 23.sp, fontWeight = FontWeight.Black)
+                ModePill("HYBRID", mode == AssistantMode.HYBRID) { onModeChange(AssistantMode.HYBRID) }
+                ModePill("OFFLINE", mode == AssistantMode.OFFLINE) { onModeChange(AssistantMode.OFFLINE) }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text("VoiceAgent", color = Color(0xFFF4F5FF), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("PERSONAL ASSISTANT", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+        }
+        Row(
+            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onSpeakToggle(!speakReplies) }.padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text(if (speakReplies) "◖))" else "◖", color = if (speakReplies) Accent else Muted, fontSize = 13.sp)
+            Text(if (speakReplies) "VOICE ON" else "VOICE OFF", color = Muted, fontSize = 9.sp, letterSpacing = 0.7.sp)
+        }
+    }
+}
+
+@Composable
+private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick),
+        color = if (selected) White else Color.Transparent,
+        shape = RoundedCornerShape(50)
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            color = if (selected) PitchBlack else Muted,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp
+        )
+    }
+}
+
+@Composable
+private fun WelcomePanel(mode: AssistantMode, onSuggestion: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(RaisedBlack),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("V", color = White, fontSize = 34.sp, fontWeight = FontWeight.Light)
+        }
+        Spacer(Modifier.height(26.dp))
+        Text(
+            "Your day,\nyour assistant.",
+            color = White,
+            fontSize = 38.sp,
+            lineHeight = 43.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            if (mode == AssistantMode.HYBRID) {
+                "Ask naturally. Local basics work offline, and connected online AI can handle broader questions."
+            } else {
+                "Offline mode is active. Your basic requests stay on this device."
+            },
+            color = Muted,
+            fontSize = 14.sp,
+            lineHeight = 21.sp
+        )
+        Spacer(Modifier.height(28.dp))
+        Text("TRY SOMETHING", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(11.dp))
+        SuggestionCard("Tell me the time", "Get the current local time") { onSuggestion("What time is it?") }
+        Spacer(Modifier.height(8.dp))
+        SuggestionCard("Quick calculation", "Try a simple arithmetic question") { onSuggestion("248 * 16") }
+        Spacer(Modifier.height(8.dp))
+        SuggestionCard("What can you do?", "See the assistant's offline capabilities") { onSuggestion("What can you do?") }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            if (mode == AssistantMode.HYBRID) "Online AI setup is optional. Open Settings to connect a compatible endpoint."
+            else "No online requests are made while Offline mode is selected.",
+            color = Color(0xFF777777),
+            fontSize = 11.sp,
+            lineHeight = 16.sp
+        )
+    }
+}
+
+@Composable
+private fun SuggestionCard(title: String, detail: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        color = SurfaceBlack,
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, color = White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(detail, color = Muted, fontSize = 10.sp)
+            }
+            Text("↗", color = Muted, fontSize = 17.sp)
+        }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage) {
+    val isUser = message.role == "user"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 620.dp)
+                .fillMaxWidth(if (isUser) 0.88f else 0.94f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                if (isUser) "YOU" else "VOICEAGENT",
+                modifier = Modifier.align(if (isUser) Alignment.End else Alignment.Start),
+                color = Muted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Surface(
+                color = if (isUser) RaisedBlack else SurfaceBlack,
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomEnd = if (isUser) 5.dp else 18.dp,
+                    bottomStart = if (isUser) 18.dp else 5.dp
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)
+            ) {
+                Text(
+                    message.content,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                    color = White,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Composer(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onMic: () -> Unit,
+    enabled: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .clip(RoundedCornerShape(22.dp))
+            .background(SurfaceBlack)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
+        ) {
+            if (value.isEmpty()) {
+                Text("Message VoiceAgent…", color = Color(0xFF777777), fontSize = 14.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    color = White,
+                    fontSize = 14.sp
+                ),
+                maxLines = 4,
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent)
+            )
+        }
+        Surface(
+            modifier = Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onMic),
+            color = RaisedBlack,
+            shape = CircleShape,
+            border = androidx.compose.foundation.BorderStroke(1.dp, BorderGrey)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("◉", color = White, fontSize = 19.sp)
             }
         }
         Surface(
-            color = Color(0xFF142B2D),
-            shape = RoundedCornerShape(50)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Box(Modifier.size(7.dp).background(Cyan, CircleShape))
-                Text("SYSTEM IDLE", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceCore(modifier: Modifier = Modifier) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension * 0.37f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x665F54C8), Color(0x2252D9D0), Color.Transparent),
-                    center = center,
-                    radius = radius * 1.8f
-                ),
-                radius = radius * 1.8f,
-                center = center
-            )
-            drawCircle(Color(0x339B8CFF), radius * 1.18f, center)
-            drawCircle(Color(0x559B8CFF), radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
-            drawCircle(Color(0x4463E4D1), radius * 0.78f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
-        }
-        Box(
             modifier = Modifier
-                .size(116.dp)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFFB2A7FF), Color(0xFF7770D9), Color(0xFF45C9C0))
-                    ),
-                    CircleShape
-                )
-                .padding(2.dp)
-                .background(Color(0xFF17172D), CircleShape),
-            contentAlignment = Alignment.Center
+                .size(42.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled && value.isNotBlank(), onClick = onSend),
+            color = if (enabled && value.isNotBlank()) White else RaisedBlack,
+            shape = CircleShape
         ) {
-            Text("V", color = Color(0xFFEDEBFF), fontSize = 46.sp, fontWeight = FontWeight.Light)
-        }
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text("VOICE CORE", color = Color(0xFFE2DEFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-            Text("Standby", color = Muted, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun SectionHeading(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, color = Color(0xFFF0F1FF), fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-        Text(subtitle, color = Muted, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun MetricCard(
-    modifier: Modifier,
-    symbol: String,
-    title: String,
-    value: String,
-    detail: String,
-    accent: Color
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Panel)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(symbol, color = accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text(title, color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1)
+            Box(contentAlignment = Alignment.Center) {
+                Text("↑", color = if (enabled && value.isNotBlank()) PitchBlack else Muted, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             }
-            Text(value, color = Color(0xFFF3F3FF), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun ComponentRow(
-    number: String,
-    title: String,
-    detail: String,
-    status: String,
-    statusColor: Color
+private fun AiSettingsDialog(
+    current: AiConnectionSettings,
+    onDismiss: () -> Unit,
+    onSave: (AiConnectionSettings) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(number, color = Color(0xFF65758E), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.width(13.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = Color(0xFFF1F2FF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(detail, color = Muted, fontSize = 10.sp)
+    var endpoint by remember(current) { mutableStateOf(current.endpoint) }
+    var model by remember(current) { mutableStateOf(current.model) }
+    var apiKey by remember(current) { mutableStateOf(current.apiKey) }
+    var showKey by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceBlack,
+        titleContentColor = White,
+        textContentColor = Muted,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Online AI connection", color = White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("Optional. Offline features work without this.", color = Muted, fontSize = 12.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SettingsField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it; error = null },
+                    label = "HTTPS API base URL",
+                    placeholder = "https://api.example.com/v1"
+                )
+                SettingsField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = "Model",
+                    placeholder = "Model name"
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API key") },
+                    placeholder = { Text("Paste your key") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showKey = !showKey }) {
+                            Text(if (showKey) "HIDE" else "SHOW", color = Muted, fontSize = 9.sp)
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = White,
+                        unfocusedTextColor = White,
+                        focusedBorderColor = Accent,
+                        unfocusedBorderColor = BorderGrey,
+                        focusedLabelColor = Accent,
+                        unfocusedLabelColor = Muted,
+                        cursorColor = Accent
+                    )
+                )
+                Text(
+                    "The key is encrypted with Android Keystore on this device. Requests go directly to the endpoint you enter. Usage may be billed by that provider.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
+                if (error != null) {
+                    Text(error!!, color = ErrorRed, fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanEndpoint = endpoint.trim().trimEnd('/')
+                    if (!cleanEndpoint.startsWith("https://", ignoreCase = true)) {
+                        error = "Enter a secure HTTPS endpoint."
+                    } else if (model.isBlank()) {
+                        error = "Enter a model name."
+                    } else {
+                        onSave(AiConnectionSettings(cleanEndpoint, model.trim(), apiKey.trim()))
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = PitchBlack)
+            ) {
+                Text("Save connection", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = Muted)
+            }
         }
-        Surface(color = statusColor.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
-            Text(
-                status,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                color = statusColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp
-            )
-        }
-    }
+    )
 }
 
 @Composable
-private fun DividerLine() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(Color(0xFF253249))
+private fun SettingsField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = White,
+            unfocusedTextColor = White,
+            focusedBorderColor = Accent,
+            unfocusedBorderColor = BorderGrey,
+            focusedLabelColor = Accent,
+            unfocusedLabelColor = Muted,
+            cursorColor = Accent
+        )
     )
 }
